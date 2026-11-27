@@ -8,6 +8,7 @@ import { NotificationsPanel, ProfilePanel } from '@/components/victoria/panels';
 import { VictoriaColors } from '@/constants/victoria-theme';
 import { obtenerPerfil } from '@/lib/auth';
 import type { RolCuenta } from '@/lib/cambiar-contrasena';
+import { rolActualPestana } from '@/lib/sesion-pestanas';
 import { esNoLeida, obtenerNotificaciones } from '@/lib/notificaciones';
 import { styles } from './navbar.styles';
 
@@ -111,6 +112,18 @@ const TABS_COORDINADOR: Tab[] = [
   },
 ];
 
+/** Mientras no se conoce el rol no se dibuja ninguna pestaña (así no aparecen las de otro rol por un instante). */
+const SIN_TABS: Tab[] = [];
+
+/** Pestañas que corresponden a un rol, o null si el rol no se reconoce. */
+function tabsDeRol(rol: string | null | undefined): Tab[] | null {
+  const r = (rol ?? '').toLowerCase();
+  if (r === 'instructor') return TABS_INSTRUCTOR;
+  if (r === 'coordinador') return TABS_COORDINADOR;
+  if (r === 'aprendiz') return TABS_APRENDIZ;
+  return null;
+}
+
 /**
  * ¿Esta pestaña corresponde a la pantalla actual?
  * La pantalla de detalle de tarea (/victoria/tarea/[id]) es parte del flujo de
@@ -132,43 +145,32 @@ export function VictoriaNavbar({
   const pathname = usePathname();
   const [showNotifs, setShowNotifs] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
-  const [tabs, setTabs] = useState<Tab[]>(TABS_APRENDIZ);
+  // Cada pantalla vuelve a montar este navbar: se parte del rol ya conocido para que
+  // no se dibujen primero las pestañas de aprendiz y luego salten a las del rol real.
+  const [tabs, setTabs] = useState<Tab[]>(() => tabsDeRol(rolActualPestana()) ?? SIN_TABS);
   const [noLeidas, setNoLeidas] = useState(0);
   // Rol de quien debe cambiar su contraseña temporal (null = nadie).
   const [cambioObligatorio, setCambioObligatorio] = useState<RolCuenta | null>(null);
   const activeTabRef = useRef<View>(null);
   const centralNavRef = useRef<View>(null);
 
-    useEffect(() => {
+  useEffect(() => {
     let cancelado = false;
-    obtenerPerfil()
-      .then((perfil) => {
-        if (cancelado) return;
-        const rol = (perfil?.nombre_rol ?? '').toLowerCase();
-        if (
-          perfil?.debe_cambiar_contrasena === true &&
-          (rol === 'coordinador' || rol === 'instructor' || rol === 'aprendiz')
-        ) {
-          setCambioObligatorio(rol);
-        }
-        if (rol === 'instructor') {
-          setTabs(TABS_INSTRUCTOR);
-        } else if (rol === 'coordinador') {
-          setTabs(TABS_COORDINADOR);
-        } else {
-          setTabs(TABS_APRENDIZ);
-        }
-      })
-      .catch(() => {
-        // Silencioso: si falla, se quedan las pestañas por defecto.
-      });
+    obtenerPerfil().then((perfil) => {
+      if (cancelado) return;
+      const rol = (perfil?.nombre_rol ?? '').toLowerCase();
+      if (
+        perfil?.debe_cambiar_contrasena === true &&
+        (rol === 'coordinador' || rol === 'instructor' || rol === 'aprendiz')
+      ) {
+        setCambioObligatorio(rol);
+      }
+      setTabs(tabsDeRol(rol) ?? TABS_APRENDIZ);
+    });
     return () => {
       cancelado = true;
     };
   }, []);
-
-
-
 
   // Globito de "novedades" sobre la campana: se refresca solo, en silencio
   // (sin bloquear ni mostrar errores) al montar el navbar -- que aparece en
@@ -225,9 +227,13 @@ export function VictoriaNavbar({
     }
 
     const frame = requestAnimationFrame(medir);
+    // Segunda medición: si la fuente o el ancho de la pestaña activa terminan de
+    // asentarse un instante después, la muesca se corrige sola.
+    const retardo = setTimeout(medir, 200);
     window.addEventListener('resize', medir);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(retardo);
       window.removeEventListener('resize', medir);
     };
   }, [pathname, tabs, onActiveTabMeasure]);

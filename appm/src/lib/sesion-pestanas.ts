@@ -10,6 +10,9 @@ import { Platform } from 'react-native';
  * carga con token guardado) pregunta antes; si alguien responde, se bloquea
  * con un error 409.
  *
+ * Cada pestaña tiene un id propio (ID_PESTANA) que sobrevive al Fast Refresh,
+ * así una pestaña nunca se ve a sí misma como "otra pestaña".
+ *
  * Solo aplica en web; en móvil no hay "pestañas" y todo devuelve null.
  */
 
@@ -17,11 +20,28 @@ const NOMBRE_CANAL = 'victoria-sesion';
 const ESPERA_RESPUESTAS_MS = 400;
 
 type Mensaje =
-  | { tipo: 'ping'; id: string }
-  | { tipo: 'pong'; id: string; rol: string };
+  | { tipo: 'ping'; id: string; origen: string }
+  | { tipo: 'pong'; id: string; rol: string; origen: string };
+
+// Estado guardado en globalThis: se conserva si Expo recarga este módulo
+// (Fast Refresh) y evita que quede un canal viejo respondiendo por nosotros.
+const g = globalThis as any;
+
+g.__victoriaTabId ??= `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const ID_PESTANA: string = g.__victoriaTabId;
+
+// Si el módulo se recargó, se cierra el canal anterior.
+if (g.__victoriaCanal) {
+  try {
+    g.__victoriaCanal.close();
+  } catch {
+    // ya estaba cerrado
+  }
+  g.__victoriaCanal = null;
+}
 
 // Rol con el que ESTA pestaña tiene la sesión iniciada (null = sin sesión).
-let rolPestana: string | null = null;
+let rolPestana: string | null = g.__victoriaRol ?? null;
 let canal: BroadcastChannel | null = null;
 let avisoBloqueo: string | null = null;
 
@@ -29,11 +49,18 @@ function obtenerCanal(): BroadcastChannel | null {
   if (Platform.OS !== 'web' || typeof BroadcastChannel === 'undefined') return null;
   if (!canal) {
     canal = new BroadcastChannel(NOMBRE_CANAL);
-    // Toda pestaña con sesión responde a las preguntas de las demás.
+    g.__victoriaCanal = canal;
+    // Toda pestaña con sesión responde a las preguntas de las DEMÁS
+    // (nunca a las suyas propias).
     canal.onmessage = (evento: MessageEvent<Mensaje>) => {
       const mensaje = evento.data;
-      if (mensaje?.tipo === 'ping' && rolPestana) {
-        canal?.postMessage({ tipo: 'pong', id: mensaje.id, rol: rolPestana } satisfies Mensaje);
+      if (mensaje?.tipo === 'ping' && mensaje.origen !== ID_PESTANA && rolPestana) {
+        canal?.postMessage({
+          tipo: 'pong',
+          id: mensaje.id,
+          rol: rolPestana,
+          origen: ID_PESTANA,
+        } satisfies Mensaje);
       }
     };
   }
@@ -43,12 +70,17 @@ function obtenerCanal(): BroadcastChannel | null {
 /** Guarda el rol de esta pestaña (null al cerrar sesión o si el token ya no sirve). */
 export function registrarRolPestana(rol: string | null): void {
   rolPestana = rol;
+  g.__victoriaRol = rol;
   obtenerCanal();
 }
 
 /** true si esta pestaña ya tiene su sesión registrada (no hace falta volver a preguntar). */
 export function pestanaRegistrada(): boolean {
   return rolPestana !== null;
+}
+
+export function rolActualPestana():string | null {
+  return rolPestana;
 }
 
 /** Texto del error 409 que se muestra al usuario. */
@@ -70,13 +102,18 @@ export function rolDeOtraPestanaConSesion(): Promise<string | null> {
 
     const alResponder = (evento: MessageEvent<Mensaje>) => {
       const mensaje = evento.data;
-      if (mensaje?.tipo === 'pong' && mensaje.id === id && !rolEncontrado) {
+      if (
+        mensaje?.tipo === 'pong' &&
+        mensaje.id === id &&
+        mensaje.origen !== ID_PESTANA &&
+        !rolEncontrado
+      ) {
         rolEncontrado = mensaje.rol;
       }
     };
 
     canalActual.addEventListener('message', alResponder as EventListener);
-    canalActual.postMessage({ tipo: 'ping', id } satisfies Mensaje);
+    canalActual.postMessage({ tipo: 'ping', id, origen: ID_PESTANA } satisfies Mensaje);
 
     setTimeout(() => {
       canalActual.removeEventListener('message', alResponder as EventListener);

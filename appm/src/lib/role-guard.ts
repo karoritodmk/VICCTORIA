@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
+import { useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 
 import { obtenerPerfil, type Perfil } from '@/lib/auth';
@@ -22,27 +23,37 @@ export function useRoleGuard(rolesPermitidos: string[], redirectHref = '/victori
 
   const cargar = useCallback(() => {
     let cancelado = false;
-    obtenerPerfil().then((datos) => {
-      if (cancelado) return;
-      if (!datos) {
-        router.replace('/login');
-        return;
-      }
-      const rol = (datos.nombre_rol ?? '').toLowerCase();
-      if (!permitidos.includes(rol)) {
-        router.replace(redirectHref as never);
+    obtenerPerfil()
+      .then((datos) => {
+        if (cancelado) return;
+        if (!datos) {
+          // Sin sesión, token vencido o bloqueo por otra pestaña:
+          // se sale del estado "cargando" para no quedar con el spinner infinito.
+          setPerfil(null);
+          router.replace('/login');
+          return;
+        }
+        const rol = (datos.nombre_rol ?? '').toLowerCase();
+        if (!permitidos.includes(rol)) {
+          setPerfil(null);
+          router.replace(redirectHref as never);
+          return;
+        }
+        setPerfil(datos);
+      })
+      .catch(() => {
+        if (cancelado) return;
         setPerfil(null);
-        return;
-      }
-      setPerfil(datos);
-    });
+        router.replace('/login');
+      });
     return () => {
       cancelado = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [redirectHref, rolesPermitidos.join(',')]);
 
-  useEffect(cargar, [cargar]);
+  // useFocusEffect ya se ejecuta al montar la pantalla, por eso se quitó el
+  // useEffect(cargar) que hacía la misma llamada dos veces a la vez.
   useFocusEffect(cargar);
 
   return perfil;

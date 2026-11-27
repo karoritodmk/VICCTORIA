@@ -19,7 +19,7 @@ import { NOTCH_WIDTH, styles } from './screen-shell.styles';
  */
 export function VictoriaScreenShell({ children }: { children: React.ReactNode }) {
   const viewportWrapRef = useRef<View>(null);
-  const [notchLeft, setNotchLeft] = useState<number | null>(64);
+  const [notchLeft, setNotchLeft] = useState<number | null>(null);
 
   // Convierte el X absoluto del tab activo (medido por el navbar) en un
   // "left" relativo al contenedor del panel, para poder usarlo en un
@@ -58,7 +58,7 @@ export function VictoriaScreenShell({ children }: { children: React.ReactNode })
       <View style={styles.main}>
         <View style={styles.mainContent}>
           <View style={styles.viewportWrap} ref={viewportWrapRef as never}>
-            {Platform.OS === 'web' ? (
+            {Platform.OS === 'web' && notchLeft !== null ? (
               <View
                 style={[
                   styles.notch,
